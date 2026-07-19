@@ -16,6 +16,7 @@ SLEEP_FOOTERS = [
     "Rest well.",
     "One fish. Two fish. Blue fish. Pink fish.",
     "See you tomorrow!",
+    "Energy levels +8"
 ]
 
 
@@ -152,6 +153,8 @@ class Sleep(commands.Cog, name="Sleep"):
     # Commands
     # ------------------------------------------------------------------ #
 
+    DEFAULT_DURATION = "1h"
+
     @commands.group(name="sleep", invoke_without_command=True)
     @commands.guild_only()
     async def sleep_(self, ctx: commands.Context, *, arg: str = None):
@@ -159,21 +162,30 @@ class Sleep(commands.Cog, name="Sleep"):
         Mute yourself, or (moderators only) mute someone else.
 
         Usage:
+        `{prefix}sleep` - mute yourself for 1h (default)
         `{prefix}sleep <duration>` - mute yourself
+        `{prefix}sleep <member>` - mute someone else for 1h (mod only)
         `{prefix}sleep <member> <duration>` - mute someone else (mod only)
         `{prefix}sleep role <@role>` - configure which role to use (mod only)
 
         Duration examples: `10m`, `1h`, `1h30m`, `2d`, `45s`
         """
-        if arg is None:
-            await ctx.send_help(ctx.command)
-            return
-
-        parts = arg.split(maxsplit=1)
+        parts = arg.split(maxsplit=1) if arg else []
         member = None
-        duration_str = arg
+        duration_str = self.DEFAULT_DURATION
 
-        if len(parts) == 2:
+        if len(parts) == 0:
+            # `{prefix}sleep` with nothing at all -> self-mute, default duration.
+            pass
+        elif len(parts) == 1:
+            # Single token: either just a duration, or just a target with no duration.
+            try:
+                member = await commands.MemberConverter().convert(ctx, parts[0])
+                duration_str = self.DEFAULT_DURATION
+            except commands.BadArgument:
+                member = None
+                duration_str = parts[0]
+        else:
             try:
                 member = await commands.MemberConverter().convert(ctx, parts[0])
                 duration_str = parts[1]
@@ -265,12 +277,17 @@ class Sleep(commands.Cog, name="Sleep"):
 
     @commands.command(name="wake")
     @commands.guild_only()
-    async def wake_(self, ctx: commands.Context, member: discord.Member):
+    async def wake_(self, ctx: commands.Context, member: discord.Member = None):
         """
         Wake someone up early, removing their mute role. Moderators only.
 
         Usage: `{prefix}wake <member>`
         """
+        if member is None:
+            embed = discord.Embed(color=EMBED_COLOR, description="Maybe you should !sleep...")
+            await ctx.send(embed=embed)
+            return
+
         if not self._can_moderate(ctx.author):
             await ctx.send("Only moderators can wake someone up.")
             return

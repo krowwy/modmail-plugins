@@ -98,7 +98,7 @@ class Sleep(commands.Cog, name="Sleep"):
         in your Modmail server), same as any other mod-only command.
         """
         try:
-            return await checks.has_permissions(MODERATE_PERMISSION_LEVEL).predicate(ctx)
+            return await checks.has_permissions_predicate(MODERATE_PERMISSION_LEVEL)(ctx)
         except commands.CheckFailure:
             return False
 
@@ -123,6 +123,23 @@ class Sleep(commands.Cog, name="Sleep"):
         raise MuteRoleNotConfigured(
             f"No mute role is configured for this server. "
             f"A moderator can set one with `{self.bot.prefix}sleep role <@role>`."
+        )
+
+    async def _is_sleep_banned(self, guild_id: int, user_id: int) -> bool:
+        doc = await self.coll.find_one({"_id": f"sleepban:{guild_id}"})
+        return bool(doc and user_id in doc.get("user_ids", []))
+
+    async def _sleep_ban(self, guild_id: int, user_id: int):
+        await self.coll.update_one(
+            {"_id": f"sleepban:{guild_id}"},
+            {"$addToSet": {"user_ids": user_id}},
+            upsert=True,
+        )
+
+    async def _sleep_unban(self, guild_id: int, user_id: int):
+        await self.coll.update_one(
+            {"_id": f"sleepban:{guild_id}"},
+            {"$pull": {"user_ids": user_id}},
         )
 
     def _schedule_task(self, member_id: int, guild_id: int, end_time: datetime):
@@ -172,9 +189,16 @@ class Sleep(commands.Cog, name="Sleep"):
         `{prefix}sleep <member>` - mute someone else for 1h (mod only)
         `{prefix}sleep <member> <duration>` - mute someone else (mod only)
         `{prefix}sleep role <@role>` - configure which role to use (mod only)
+        `{prefix}sleep ban <member>` - block someone from using this command (mod only)
+        `{prefix}sleep unban <member>` - allow them to use it again (mod only)
 
         Duration examples: `10m`, `1h`, `1h30m`, `2d`, `45s`
         """
+        if await self._is_sleep_banned(ctx.guild.id, ctx.author.id):
+            embed = discord.Embed(color=EMBED_COLOR, description="You seem to have insomnia.")
+            await ctx.send(embed=embed)
+            return
+
         parts = arg.split(maxsplit=1) if arg else []
         member = None
         duration_str = self.DEFAULT_DURATION
@@ -279,6 +303,36 @@ class Sleep(commands.Cog, name="Sleep"):
             f"Mute role set to {role.mention}. "
             f"Make sure it already has the right permission overwrites on your channels."
         )
+
+    @sleep_.command(name="ban")
+    @commands.guild_only()
+    async def sleep_ban(self, ctx: commands.Context, member: discord.Member):
+        """
+        Prevent someone from using `{prefix}sleep` at all on this server. Moderators only.
+
+        Usage: `{prefix}sleep ban <member>`
+        """
+        if not await self._can_moderate(ctx):
+            await ctx.send("Only moderators can do that.")
+            return
+
+        await self._sleep_ban(ctx.guild.id, member.id)
+        await ctx.send(f"{member.mention} can no longer use `{ctx.prefix}sleep`.")
+
+    @sleep_.command(name="unban")
+    @commands.guild_only()
+    async def sleep_unban(self, ctx: commands.Context, member: discord.Member):
+        """
+        Allow someone to use `{prefix}sleep` again. Moderators only.
+
+        Usage: `{prefix}sleep unban <member>`
+        """
+        if not await self._can_moderate(ctx):
+            await ctx.send("Only moderators can do that.")
+            return
+
+        await self._sleep_unban(ctx.guild.id, member.id)
+        await ctx.send(f"{member.mention} can use `{ctx.prefix}sleep` again.")
 
     @commands.command(name="wake")
     @commands.guild_only()

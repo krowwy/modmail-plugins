@@ -146,6 +146,11 @@ class Sleep(commands.Cog, name="Sleep"):
         )
 
     def _schedule_task(self, member_id: int, guild_id: int, end_time: datetime):
+        # Motor/pymongo return naive UTC datetimes when reading back from
+        # MongoDB, even though we stored an aware one — reattach UTC so the
+        # subtraction below doesn't blow up on cog_load.
+        if end_time.tzinfo is None:
+            end_time = end_time.replace(tzinfo=timezone.utc)
         delay = (end_time - datetime.now(timezone.utc)).total_seconds()
         task = self.bot.loop.create_task(self._unmute_after(delay, guild_id, member_id))
         self.active_tasks[member_id] = task

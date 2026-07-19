@@ -79,7 +79,10 @@ class Sleep(commands.Cog, name="Sleep"):
 
     async def cog_load(self):
         # Resume any mutes that were still active when the bot last stopped.
-        async for doc in self.coll.find({}):
+        # Only pick documents that are actual mute records (they have an
+        # `end_time`) — the `config:<guild>` and `sleepban:<guild>` documents
+        # stored in the same collection don't, and would crash this loop.
+        async for doc in self.coll.find({"end_time": {"$exists": True}}):
             self._schedule_task(doc["_id"], doc["guild_id"], doc["end_time"])
 
     def cog_unload(self):
@@ -281,6 +284,7 @@ class Sleep(commands.Cog, name="Sleep"):
 
     @sleep_.command(name="role")
     @commands.guild_only()
+    @checks.has_permissions(MODERATE_PERMISSION_LEVEL)
     async def sleep_role(self, ctx: commands.Context, role: discord.Role):
         """
         Set which existing role `sleep`/`wake` should use on this server.
@@ -290,10 +294,6 @@ class Sleep(commands.Cog, name="Sleep"):
         This does NOT touch the role's permissions — make sure it already
         denies sending messages / speaking wherever it should.
         """
-        if not await self._can_moderate(ctx):
-            await ctx.send("Only moderators can configure the mute role.")
-            return
-
         await self.coll.update_one(
             {"_id": f"config:{ctx.guild.id}"},
             {"$set": {"role_id": role.id}},
@@ -306,36 +306,31 @@ class Sleep(commands.Cog, name="Sleep"):
 
     @sleep_.command(name="ban")
     @commands.guild_only()
+    @checks.has_permissions(MODERATE_PERMISSION_LEVEL)
     async def sleep_ban(self, ctx: commands.Context, member: discord.Member):
         """
         Prevent someone from using `{prefix}sleep` at all on this server. Moderators only.
 
         Usage: `{prefix}sleep ban <member>`
         """
-        if not await self._can_moderate(ctx):
-            await ctx.send("Only moderators can do that.")
-            return
-
         await self._sleep_ban(ctx.guild.id, member.id)
         await ctx.send(f"{member.mention} can no longer use `{ctx.prefix}sleep`.")
 
     @sleep_.command(name="unban")
     @commands.guild_only()
+    @checks.has_permissions(MODERATE_PERMISSION_LEVEL)
     async def sleep_unban(self, ctx: commands.Context, member: discord.Member):
         """
         Allow someone to use `{prefix}sleep` again. Moderators only.
 
         Usage: `{prefix}sleep unban <member>`
         """
-        if not await self._can_moderate(ctx):
-            await ctx.send("Only moderators can do that.")
-            return
-
         await self._sleep_unban(ctx.guild.id, member.id)
         await ctx.send(f"{member.mention} can use `{ctx.prefix}sleep` again.")
 
     @commands.command(name="wake")
     @commands.guild_only()
+    @checks.has_permissions(MODERATE_PERMISSION_LEVEL)
     async def wake_(self, ctx: commands.Context, member: discord.Member = None):
         """
         Wake someone up early, removing their mute role. Moderators only.
@@ -343,12 +338,14 @@ class Sleep(commands.Cog, name="Sleep"):
         Usage: `{prefix}wake <member>`
         """
         if member is None:
-            embed = discord.Embed(color=EMBED_COLOR, description="Maybe you should !sleep...")
+            embed = discord.Embed(
+                color=EMBED_COLOR,
+                description=(
+                    "You wake yourself up and remember that you have to\n"
+                    "*Mention the target or provide their ID*"
+                ),
+            )
             await ctx.send(embed=embed)
-            return
-
-        if not await self._can_moderate(ctx):
-            await ctx.send("Only moderators can wake someone up.")
             return
 
         try:

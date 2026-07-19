@@ -6,7 +6,11 @@ from datetime import datetime, timedelta, timezone
 import discord
 from discord.ext import commands
 
+from core import checks
+from core.models import PermissionLevel
+
 DEFAULT_ROLE_NAME_FALLBACK = "Muted"  # used only if no role has been configured
+MODERATE_PERMISSION_LEVEL = PermissionLevel.MODERATOR  # who can mute/wake others & set the role
 
 EMBED_COLOR = 0xFFD6FF
 SLEEP_FOOTERS = [
@@ -16,7 +20,6 @@ SLEEP_FOOTERS = [
     "Rest well.",
     "One fish. Two fish. Blue fish. Pink fish.",
     "See you tomorrow!",
-    "Energy levels +8"
 ]
 
 
@@ -87,15 +90,17 @@ class Sleep(commands.Cog, name="Sleep"):
     # Helpers
     # ------------------------------------------------------------------ #
 
-    def _can_moderate(self, member: discord.Member) -> bool:
+    async def _can_moderate(self, ctx: commands.Context) -> bool:
         """Gate for muting/waking someone else.
 
-        Uses the native Discord `manage_roles` permission so this plugin
-        doesn't depend on Modmail's internal permission levels. Swap this
-        for `checks.has_permissions(PermissionLevel.MODERATOR)` if you'd
-        rather hook into Modmail's own staff permission system.
+        Reuses Modmail's own permission system: True if `ctx.author` meets
+        `MODERATE_PERMISSION_LEVEL` (configured via `{prefix}permissions`
+        in your Modmail server), same as any other mod-only command.
         """
-        return member.guild_permissions.manage_roles
+        try:
+            return await checks.has_permissions(MODERATE_PERMISSION_LEVEL).predicate(ctx)
+        except commands.CheckFailure:
+            return False
 
     async def _get_mute_role(self, guild: discord.Guild) -> discord.Role:
         """Look up the mute role to use — never creates one.
@@ -195,7 +200,7 @@ class Sleep(commands.Cog, name="Sleep"):
 
         target = member or ctx.author
 
-        if target != ctx.author and not self._can_moderate(ctx.author):
+        if target != ctx.author and not await self._can_moderate(ctx):
             await ctx.send("Only moderators can put someone else to sleep.")
             return
 
@@ -261,7 +266,7 @@ class Sleep(commands.Cog, name="Sleep"):
         This does NOT touch the role's permissions — make sure it already
         denies sending messages / speaking wherever it should.
         """
-        if not self._can_moderate(ctx.author):
+        if not await self._can_moderate(ctx):
             await ctx.send("Only moderators can configure the mute role.")
             return
 
@@ -288,7 +293,7 @@ class Sleep(commands.Cog, name="Sleep"):
             await ctx.send(embed=embed)
             return
 
-        if not self._can_moderate(ctx.author):
+        if not await self._can_moderate(ctx):
             await ctx.send("Only moderators can wake someone up.")
             return
 

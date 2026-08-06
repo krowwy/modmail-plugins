@@ -105,6 +105,35 @@ class Sleep(commands.Cog, name="Sleep"):
         except commands.CheckFailure:
             return False
 
+    async def _get_reply_target(self, ctx: commands.Context) -> discord.Member | None:
+        """If the command message is a reply, resolve the replied-to
+        message's author as a guild Member — so replying counts the same
+        as mentioning them."""
+        ref = ctx.message.reference
+        if ref is None:
+            return None
+
+        resolved = ref.resolved
+        if resolved is None:
+            try:
+                resolved = await ctx.channel.fetch_message(ref.message_id)
+            except (discord.NotFound, discord.Forbidden):
+                return None
+        if isinstance(resolved, discord.DeletedReferencedMessage) or resolved is None:
+            return None
+
+        author = resolved.author
+        if isinstance(author, discord.Member):
+            return author
+
+        member = ctx.guild.get_member(author.id)
+        if member is None:
+            try:
+                member = await ctx.guild.fetch_member(author.id)
+            except discord.NotFound:
+                return None
+        return member
+
     async def _get_mute_role(self, guild: discord.Guild) -> discord.Role:
         """Look up the mute role to use — never creates one.
 
@@ -230,6 +259,9 @@ class Sleep(commands.Cog, name="Sleep"):
                 member = None
                 duration_str = arg
 
+        if member is None:
+            member = await self._get_reply_target(ctx)
+
         target = member or ctx.author
 
         if target != ctx.author and not await self._can_moderate(ctx):
@@ -342,6 +374,9 @@ class Sleep(commands.Cog, name="Sleep"):
 
         Usage: `{prefix}wake <member>`
         """
+        if member is None:
+            member = await self._get_reply_target(ctx)
+
         if member is None:
             embed = discord.Embed(
                 color=EMBED_COLOR,

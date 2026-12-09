@@ -166,7 +166,11 @@ class AutoReply(commands.Cog, name="AutoReply"):
         if cfg["vary_case"]:
             text = vary_case(text)
         text = text.replace("{user}", recipients[0].name)
-        message = _AutoMessage(thread.genesis_message, channel, author, text)
+        try:
+            base = await thread.get_genesis_message()
+        except Exception:
+            base = None
+        message = _AutoMessage(base, channel, author, text)
 
         try:
             await thread.reply(message, anonymous=anonymous)
